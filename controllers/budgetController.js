@@ -1,79 +1,122 @@
 const Budget = require('../models/Budget');
-const Expense = require('../models/Expense');
-const moment = require('moment-timezone');
-
-const CATEGORIES = ['Food', 'Transport', 'Entertainment', 'Health', 'Shopping', 'Bills', 'Other'];
-
-exports.upsertBudget = async (req, res) => {
-  try {
-    const { month, totalLimit, categoryLimits } = req.body;
-    if (!month || !totalLimit) {
-      return res.status(400).json({ error: 'month (YYYY-MM) and totalLimit are required' });
-    }
-    if (!/^\d{4}-\d{2}$/.test(month)) {
-      return res.status(400).json({ error: 'month must be in YYYY-MM format' });
-    }
-
-    const budget = await Budget.findOneAndUpdate(
-      { userId: req.user._id, month },
-      { totalLimit, categoryLimits: categoryLimits || {} },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
-    );
-    res.status(200).json(budget);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-};
+const mongoose = require('mongoose');
 
 exports.getBudget = async (req, res) => {
   try {
     const { month } = req.query;
-    if (!month) return res.status(400).json({ error: 'month query param required (YYYY-MM)' });
-
+    if (!month) return res.status(400).json({ error: 'month required (YYYY-MM)' });
     const budget = await Budget.findOne({ userId: req.user._id, month });
-    res.status(200).json(budget || null);
+    res.json(budget || { month, items: [], income: [], salary: 0 });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 };
 
-exports.getBudgetVsActual = async (req, res) => {
+exports.addItem = async (req, res) => {
   try {
+    const { month, name, category, expectedAmount, actualAmount, status, remarks } = req.body;
+    if (!month || !name) return res.status(400).json({ error: 'month and name are required' });
+    const budget = await Budget.findOneAndUpdate(
+      { userId: req.user._id, month },
+      {
+        $push: {
+          items: {
+            name,
+            category: category || 'other',
+            expectedAmount: +expectedAmount || 0,
+            actualAmount: +actualAmount || 0,
+            status: status || 'not_done',
+            remarks: remarks || '',
+          },
+        },
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+    res.status(201).json(budget);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+};
+
+exports.updateItem = async (req, res) => {
+  try {
+    const { itemId } = req.params;
+    const { month, name, category, expectedAmount, actualAmount, status, remarks } = req.body;
+    if (!month) return res.status(400).json({ error: 'month required' });
+    const budget = await Budget.findOneAndUpdate(
+      { userId: req.user._id, month, 'items._id': new mongoose.Types.ObjectId(itemId) },
+      {
+        $set: {
+          'items.$.name':           name,
+          'items.$.category':       category || 'other',
+          'items.$.expectedAmount': +expectedAmount || 0,
+          'items.$.actualAmount':   +actualAmount || 0,
+          'items.$.status':         status || 'not_done',
+          'items.$.remarks':        remarks || '',
+        },
+      },
+      { new: true }
+    );
+    if (!budget) return res.status(404).json({ error: 'Item not found' });
+    res.json(budget);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+};
+
+exports.deleteItem = async (req, res) => {
+  try {
+    const { itemId } = req.params;
     const { month } = req.query;
-    if (!month) return res.status(400).json({ error: 'month query param required (YYYY-MM)' });
+    if (!month) return res.status(400).json({ error: 'month query param required' });
+    const budget = await Budget.findOneAndUpdate(
+      { userId: req.user._id, month },
+      { $pull: { items: { _id: new mongoose.Types.ObjectId(itemId) } } },
+      { new: true }
+    );
+    if (!budget) return res.status(404).json({ error: 'Budget not found' });
+    res.json(budget);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+};
 
-    const budget = await Budget.findOne({ userId: req.user._id, month });
+exports.updateIncome = async (req, res) => {
+  try {
+    const { month, income, salary } = req.body;
+    if (!month) return res.status(400).json({ error: 'month required' });
+    const budget = await Budget.findOneAndUpdate(
+      { userId: req.user._id, month },
+      { income: income || [], salary: +salary || 0 },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+    res.json(budget);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+};
 
-    const start = moment.tz(month, 'YYYY-MM', 'Asia/Kolkata').startOf('month').toDate();
-    const end = moment.tz(month, 'YYYY-MM', 'Asia/Kolkata').endOf('month').toDate();
-
-    const actualAgg = await Expense.aggregate([
-      { $match: { userId: req.user._id, date: { $gte: start, $lte: end } } },
-      { $group: { _id: '$category', spent: { $sum: '$amount' } } },
-    ]);
-
-    const actualMap = {};
-    actualAgg.forEach((a) => { actualMap[a._id] = a.spent; });
-
-    const totalSpent = Object.values(actualMap).reduce((s, v) => s + v, 0);
-    const totalLimit = budget?.totalLimit ?? 0;
-    const categoryLimits = budget ? Object.fromEntries(budget.categoryLimits) : {};
-
-    const breakdown = CATEGORIES.map((cat) => ({
-      category: cat,
-      limit: categoryLimits[cat] ?? 0,
-      spent: actualMap[cat] ?? 0,
-      overBudget: (actualMap[cat] ?? 0) > (categoryLimits[cat] ?? 0) && (categoryLimits[cat] ?? 0) > 0,
+exports.copyFrom = async (req, res) => {
+  try {
+    const { fromMonth, toMonth } = req.body;
+    if (!fromMonth || !toMonth) return res.status(400).json({ error: 'fromMonth and toMonth required' });
+    const source = await Budget.findOne({ userId: req.user._id, month: fromMonth });
+    if (!source) return res.status(404).json({ error: `No budget found for ${fromMonth}` });
+    const copiedItems = source.items.map((item) => ({
+      name: item.name,
+      category: item.category,
+      expectedAmount: item.expectedAmount,
+      actualAmount: 0,
+      status: 'not_done',
+      remarks: item.remarks,
     }));
-
-    res.status(200).json({
-      month,
-      totalLimit,
-      totalSpent,
-      remaining: totalLimit - totalSpent,
-      overBudget: totalSpent > totalLimit && totalLimit > 0,
-      breakdown,
-    });
+    const copiedIncome = source.income.map((inc) => ({ name: inc.name, amount: 0 }));
+    const target = await Budget.findOneAndUpdate(
+      { userId: req.user._id, month: toMonth },
+      { items: copiedItems, income: copiedIncome, salary: source.salary },
+      { upsert: true, new: true }
+    );
+    res.json(target);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

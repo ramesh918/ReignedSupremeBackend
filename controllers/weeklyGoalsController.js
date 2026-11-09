@@ -31,17 +31,61 @@ exports.getWeeklyGoals = async (req, res) => {
     const monthlyGoalId = req.query.monthlyGoalId;
     const userId = req.user._id;
 
+    let weeklyGoalsList;
+
     if (!monthlyGoalId) {
-      const allWeeklyGoals = await weeklyGoals.find({ userId }).sort({ startDate: -1 });
-      return res.status(200).json(allWeeklyGoals);
+      weeklyGoalsList = await weeklyGoals.find({ userId }).sort({ startDate: -1 });
+    } else {
+      const monthlyGoal = await monthlyGoals.findOne({ _id: monthlyGoalId, userId });
+      if (!monthlyGoal) return res.status(404).json({ error: 'Monthly goal not found' });
+      weeklyGoalsList = await weeklyGoals.find({ monthlyGoalId, userId }).sort({ startDate: -1 });
     }
 
-    // Verify the monthly goal belongs to the user
-    const monthlyGoal = await monthlyGoals.findOne({ _id: monthlyGoalId, userId });
-    if (!monthlyGoal) return res.status(404).json({ error: 'Monthly goal not found' });
+    if (weeklyGoalsList.length === 0) return res.status(200).json([]);
 
-    const weeklyGoalsList = await weeklyGoals.find({ monthlyGoalId, userId }).sort({ startDate: -1 });
-    res.status(200).json(weeklyGoalsList);
+    // Auto-mark expired weekly goals as Done
+    const now = new Date();
+    const expiredWeeklyIds = weeklyGoalsList
+      .filter((w) => new Date(w.targetDate) < now && w.status !== 'Done')
+      .map((w) => w._id);
+    if (expiredWeeklyIds.length > 0) {
+      await weeklyGoals.updateMany({ _id: { $in: expiredWeeklyIds } }, { $set: { status: 'Done' } });
+      weeklyGoalsList.forEach((w) => { if (new Date(w.targetDate) < now) w.status = 'Done'; });
+    }
+
+    // Week productivity = avg(daily avg habit.productivity) across 7 days
+    // Step 1: group habits by weeklyGoalId + day, compute daily avg productivity
+    // Step 2: sum daily avgs per weekly goal, divide by 7
+    const weeklyGoalIds = weeklyGoalsList.map((w) => w._id);
+    const productivityAgg = await habits.aggregate([
+      { $match: { weeklyGoalId: { $in: weeklyGoalIds } } },
+      {
+        $group: {
+          _id: {
+            weeklyGoalId: '$weeklyGoalId',
+            day: { $dateToString: { format: '%Y-%m-%d', date: '$startTime' } },
+          },
+          dayAvg: { $avg: '$productivity' },
+        },
+      },
+      {
+        $group: {
+          _id: '$_id.weeklyGoalId',
+          sumDayAvg: { $sum: '$dayAvg' },
+        },
+      },
+    ]);
+
+    const prodMap = {};
+    productivityAgg.forEach((p) => { prodMap[p._id.toString()] = p.sumDayAvg; });
+
+    const result = weeklyGoalsList.map((w) => {
+      const { productivity: _ignored, ...rest } = w.toObject();
+      const pct = Math.min(100, Math.round((prodMap[w._id.toString()] || 0) / 7));
+      return { ...rest, productivity: `${pct}%` };
+    });
+
+    res.status(200).json(result);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -169,6 +213,8 @@ exports.getWeeklyGoalProductivityByDate = async (req, res) => {
         return t.isSameOrAfter(dayStart) && t.isSameOrBefore(dayEnd);
       });
 
+      const doneHabits = dayHabits.filter((h) => h.isDone);
+
       const avgProductivity =
         dayHabits.length > 0
           ? dayHabits.reduce((sum, h) => sum + (h.productivity || 0), 0) / dayHabits.length
@@ -179,8 +225,12 @@ exports.getWeeklyGoalProductivityByDate = async (req, res) => {
         day: dayNames[i],
         productivity: parseFloat(avgProductivity.toFixed(2)),
         habitsCount: dayHabits.length,
+        doneCount: doneHabits.length,
       });
     }
+
+    // productiveDays = days where at least one habit was marked isDone
+    const productiveDays = dailyProductivity.filter((d) => d.doneCount > 0).length;
 
     // Overall = average of all 7 daily values
     const overallProductivity =
@@ -189,6 +239,7 @@ exports.getWeeklyGoalProductivityByDate = async (req, res) => {
     res.status(200).json({
       weekRange: { start: monday.format('YYYY-MM-DD'), end: sunday.format('YYYY-MM-DD') },
       dailyProductivity,
+      productiveDays,
       overallProductivity: parseFloat(overallProductivity.toFixed(2)),
     });
   } catch (error) {

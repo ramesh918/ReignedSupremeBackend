@@ -33,6 +33,10 @@ const weeklyGoalsSchema = new mongoose.Schema({
     ref: 'monthlyGoals', // Fixed: was 'MonthlyGoals'
     required: true,
   },
+  productivity: {
+    type: Number,
+    default: 0,
+  },
 }, { timestamps: true });
 
 const weeklyGoals = mongoose.model('weeklyGoals', weeklyGoalsSchema);

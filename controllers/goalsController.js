@@ -38,13 +38,97 @@ exports.getChoiceGoals = async (req, res) => {
     const choiceId = req.query.choiceId;
     const userId = req.user._id;
 
+    let goalsList;
     if (!choiceId) {
-      const allGoals = await goals.find({ userId }).sort({ startDate: -1 });
-      return res.status(200).json(allGoals);
+      goalsList = await goals.find({ userId }).sort({ startDate: -1 });
+    } else {
+      goalsList = await goals.find({ choiceId, userId }).sort({ startDate: -1 });
     }
 
-    const choiceGoals = await goals.find({ choiceId, userId }).sort({ startDate: -1 });
-    res.status(200).json(choiceGoals);
+    if (goalsList.length === 0) return res.status(200).json([]);
+
+    // Step 1: monthly goals for these goals
+    const goalIds = goalsList.map((g) => g._id);
+    const monthlyGoalDocs = await monthlyGoals.find(
+      { goalId: { $in: goalIds } }
+    ).select('_id goalId');
+
+    const monthlyToGoal = {};
+    monthlyGoalDocs.forEach((m) => {
+      monthlyToGoal[m._id.toString()] = m.goalId.toString();
+    });
+    const allMonthlyIds = monthlyGoalDocs.map((m) => m._id);
+
+    // Step 2: weekly goals for those monthly goals
+    const weeklyGoalDocs = await weeklyGoals.find(
+      { monthlyGoalId: { $in: allMonthlyIds } }
+    ).select('_id monthlyGoalId');
+
+    const weeklyToMonthly = {};
+    weeklyGoalDocs.forEach((w) => {
+      weeklyToMonthly[w._id.toString()] = w.monthlyGoalId.toString();
+    });
+    const allWeeklyIds = weeklyGoalDocs.map((w) => w._id);
+
+    // Goal productivity = avg of its monthly productivities
+    // Monthly productivity = avg of its weekly productivities
+    // Weekly productivity = avg(daily avg habit.productivity) across 7 days
+
+    // Step 3a: compute weekly productivity from habits
+    const weeklyProdMap = {};
+    if (allWeeklyIds.length > 0) {
+      const habitAgg = await habits.aggregate([
+        { $match: { weeklyGoalId: { $in: allWeeklyIds } } },
+        {
+          $group: {
+            _id: {
+              weeklyGoalId: '$weeklyGoalId',
+              day: { $dateToString: { format: '%Y-%m-%d', date: '$startTime' } },
+            },
+            dayAvg: { $avg: '$productivity' },
+          },
+        },
+        {
+          $group: {
+            _id: '$_id.weeklyGoalId',
+            sumDayAvg: { $sum: '$dayAvg' },
+          },
+        },
+      ]);
+      habitAgg.forEach((item) => {
+        weeklyProdMap[item._id.toString()] = item.sumDayAvg / 7;
+      });
+    }
+
+    // Step 3b: average weekly productivities per monthly goal
+    const monthlyProdMap = {};
+    weeklyGoalDocs.forEach((w) => {
+      const monthlyId = weeklyToMonthly[w._id.toString()];
+      const weekProd = weeklyProdMap[w._id.toString()] || 0;
+      if (!monthlyProdMap[monthlyId]) monthlyProdMap[monthlyId] = { sum: 0, count: 0 };
+      monthlyProdMap[monthlyId].sum += weekProd;
+      monthlyProdMap[monthlyId].count += 1;
+    });
+
+    // Step 3c: average monthly productivities per goal
+    const goalProdMap = {};
+    monthlyGoalDocs.forEach((m) => {
+      const gId = monthlyToGoal[m._id.toString()];
+      const { sum = 0, count = 0 } = monthlyProdMap[m._id.toString()] || {};
+      const monthProd = count > 0 ? sum / count : 0;
+      if (!goalProdMap[gId]) goalProdMap[gId] = { sum: 0, count: 0 };
+      goalProdMap[gId].sum += monthProd;
+      goalProdMap[gId].count += 1;
+    });
+
+    const result = goalsList.map((g) => {
+      const { productivity: _ignored, ...rest } = g.toObject();
+      const { sum = 0, count = 0 } = goalProdMap[g._id.toString()] || {};
+      const pct = Math.min(100, Math.round(count > 0 ? sum / count : 0));
+      return { ...rest, productivity: `${pct}%` };
+    });
+
+    res.status(200).json(result);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }

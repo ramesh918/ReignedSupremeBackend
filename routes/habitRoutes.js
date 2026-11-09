@@ -14,6 +14,7 @@ router.post('/habitsRecurring', authenticate, habitsRecurringController.createRe
  router.get('/habits', authenticate, habitsController.getHabits);
 
  router.get('/habits/time-range', authenticate, habitsController.getHabitsForUserWithinTimeRange);
+ router.get('/habits/productivity-range', authenticate, habitsController.getProductivityRange);
  //          /habits/time-range
 
 // // // Route to update a habit by ID

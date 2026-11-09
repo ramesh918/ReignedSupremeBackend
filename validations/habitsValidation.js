@@ -40,6 +40,13 @@ const habitsValidationSchema = Joi.object({
 
   // isDone is managed by the server — not required from the client on creation
   isDone: Joi.boolean().optional(),
+
+  productionCare: Joi.array()
+    .items(Joi.string())
+    .optional()
+    .messages({
+      'array.base': 'Production care must be an array of strings.',
+    }),
 });
 
 module.exports = habitsValidationSchema;

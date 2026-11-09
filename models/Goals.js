@@ -34,6 +34,10 @@ const goalsSchema = new mongoose.Schema({
     default: 'ToDo',
     required: true,
   },
+  productivity: {
+    type: Number,
+    default: 0,
+  },
 }, { timestamps: true });
 
 const goals = mongoose.model('goals', goalsSchema);

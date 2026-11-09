@@ -12,10 +12,9 @@ exports.createLearning = async (req, res) => {
 
 exports.getLearnings = async (req, res) => {
   try {
-    const { status, type } = req.query;
+    const { learningType } = req.query;
     const filter = { userId: req.user._id };
-    if (status) filter.status = status;
-    if (type) filter.type = type;
+    if (learningType) filter.learningType = learningType;
     const learnings = await Learning.find(filter).sort({ createdAt: -1 });
     res.status(200).json(learnings);
   } catch (err) {
@@ -26,13 +25,11 @@ exports.getLearnings = async (req, res) => {
 exports.getLearningStats = async (req, res) => {
   try {
     const all = await Learning.find({ userId: req.user._id });
-    const byStatus = { Planned: 0, InProgress: 0, Completed: 0 };
-    const byType = {};
+    const byLearningType = { 'Self-Reflection': 0, 'From Mistakes': 0, 'From Others': 0, 'Self-Improvement': 0 };
     all.forEach((l) => {
-      byStatus[l.status]++;
-      byType[l.type] = (byType[l.type] || 0) + 1;
+      if (byLearningType.hasOwnProperty(l.learningType)) byLearningType[l.learningType]++;
     });
-    res.status(200).json({ total: all.length, byStatus, byType });
+    res.status(200).json({ total: all.length, byLearningType });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

@@ -33,6 +33,14 @@ const monthlyGoalsSchema = new mongoose.Schema({
     ref: 'goals',
     required: true,
   },
+  productivity: {
+    type: Number,
+    default: 0,
+  },
+  productionCare: {
+    type: [String],
+    default: [],
+  },
 }, { timestamps: true });
 
 const monthlyGoals = mongoose.model('monthlyGoals', monthlyGoalsSchema);

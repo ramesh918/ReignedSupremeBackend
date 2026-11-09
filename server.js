@@ -17,11 +17,14 @@ const weeklyRoutes = require('./routes/weeklyGoalsRoutes');
 const planRoutes = require('./routes/planRoutes');
 const expenseRoutes = require('./routes/expenseRoutes');
 const budgetRoutes = require('./routes/budgetRoutes');
-const stockRoutes = require('./routes/stockRoutes');
 const journalRoutes = require('./routes/journalRoutes');
 const contactRoutes = require('./routes/contactRoutes');
 const learningRoutes = require('./routes/learningRoutes');
 const dashboardRoutes = require('./routes/dashboardRoutes');
+const kantakaSodhanaRoutes = require('./routes/kantakaSodhanaRoutes');
+const threatRoutes = require('./routes/threatRoutes');
+const ideaRoutes = require('./routes/ideaRoutes');
+const patternRoutes = require('./routes/patternRoutes');
 
 const app = express();
 
@@ -54,11 +57,14 @@ app.use(weeklyRoutes);
 app.use(planRoutes);
 app.use(expenseRoutes);
 app.use(budgetRoutes);
-app.use(stockRoutes);
 app.use(journalRoutes);
 app.use(contactRoutes);
 app.use(learningRoutes);
 app.use(dashboardRoutes);
+app.use(kantakaSodhanaRoutes);
+app.use(threatRoutes);
+app.use(ideaRoutes);
+app.use(patternRoutes);
 
 const PORT = process.env.PORT || 3000;
 

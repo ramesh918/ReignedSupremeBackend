@@ -47,6 +47,15 @@ const habitsSchema = new mongoose.Schema({
     type: String,
     default: null,
   },
+  productionCare: {
+    type: [String],
+    default: [],
+  },
+  category: {
+    type: String,
+    enum: ['important', 'urgent', 'urgent_important'],
+    default: 'important',
+  },
 }, { timestamps: true });
 
 const Habits = mongoose.model('Habits', habitsSchema);

@@ -24,7 +24,18 @@ const habits = require('../models/habits');
  */
 exports.initPlan = async (req, res) => {
   try {
-    const { goalId, startDate, monthlyGoals: monthlyData, generateWeeks = false } = req.body;
+    const {
+      goalId,
+      startDate,
+      monthlyGoals: monthlyData,
+      generateWeeks = false,
+      generateDailyHabits = false,
+      habitStartTime = '09:00',
+      habitEndTime = '10:00',
+      habitCategory = 'important',
+      productionCare = [],
+      timezone = 'UTC',
+    } = req.body;
     const userId = req.user._id;
 
     if (!goalId) return res.status(400).json({ error: 'goalId is required' });
@@ -32,21 +43,31 @@ exports.initPlan = async (req, res) => {
     if (!monthlyData || !Array.isArray(monthlyData) || monthlyData.length === 0) {
       return res.status(400).json({ error: 'monthlyGoals array is required' });
     }
-    if (monthlyData.length > 3) {
-      return res.status(400).json({ error: 'Maximum 3 monthly goals allowed for a 3-month plan' });
+    if (monthlyData.length > 12) {
+      return res.status(400).json({ error: 'Maximum 12 monthly goals allowed' });
     }
 
-    const planStart = moment(startDate);
+    const planStart = moment.tz(startDate, 'YYYY-MM-DD', timezone);
     if (!planStart.isValid()) return res.status(400).json({ error: 'Invalid startDate' });
 
     const goal = await goals.findOne({ _id: goalId, userId });
     if (!goal) return res.status(404).json({ error: 'Goal not found' });
 
+    // daily habits require weekly slots
+    const shouldGenerateWeeks = generateWeeks || generateDailyHabits;
+
+    const [startHour, startMin] = habitStartTime.split(':').map(Number);
+    const [endHour, endMin] = habitEndTime.split(':').map(Number);
+    const plannedMinutes = (endHour * 60 + endMin) - (startHour * 60 + startMin);
+    if (generateDailyHabits && plannedMinutes <= 0) {
+      return res.status(400).json({ error: 'Habit end time must be after start time' });
+    }
+
     const createdMonths = [];
 
     for (let i = 0; i < monthlyData.length; i++) {
-      const monthStart = moment(planStart).add(i * 30, 'days');
-      const monthEnd = moment(monthStart).add(29, 'days');
+      const monthStart = planStart.clone().add(i * 30, 'days');
+      const monthEnd = monthStart.clone().add(29, 'days');
 
       const monthlyGoal = await monthlyGoals.create({
         title: monthlyData[i].title,
@@ -56,14 +77,15 @@ exports.initPlan = async (req, res) => {
         status: 'ToDo',
         userId,
         goalId,
+        productionCare,
       });
 
       const createdWeeks = [];
 
-      if (generateWeeks) {
+      if (shouldGenerateWeeks) {
         for (let w = 0; w < 4; w++) {
-          const weekStart = moment(monthStart).add(w * 7, 'days');
-          const weekEnd = moment(weekStart).add(6, 'days');
+          const weekStart = monthStart.clone().add(w * 7, 'days');
+          const weekEnd = weekStart.clone().add(6, 'days');
 
           const weeklyGoal = await weeklyGoals.create({
             title: `Week ${w + 1}`,
@@ -74,6 +96,28 @@ exports.initPlan = async (req, res) => {
             userId,
             monthlyGoalId: monthlyGoal._id,
           });
+
+          if (generateDailyHabits) {
+            for (let d = 0; d < 7; d++) {
+              const dayDate = weekStart.clone().add(d, 'days');
+              const dateString = dayDate.format('YYYY-MM-DD');
+              const startTime = moment.utc(`${dateString}T${String(startHour).padStart(2, '0')}:${String(startMin).padStart(2, '0')}:00Z`).toDate();
+              const endTime = moment.utc(`${dateString}T${String(endHour).padStart(2, '0')}:${String(endMin).padStart(2, '0')}:00Z`).toDate();
+              await habits.create({
+                title: `Day ${d + 1}`,
+                description: `${monthlyData[i].title} - Week ${w + 1} - Day ${d + 1}`,
+                plannedPeriodInMinutes: plannedMinutes,
+                startTime: startTime,
+                endTime: endTime,
+                location: 'Home',
+                isDone: false,
+                userId,
+                weeklyGoalId: weeklyGoal._id,
+                category: habitCategory,
+                productionCare,
+              });
+            }
+          }
 
           createdWeeks.push(weeklyGoal);
         }
