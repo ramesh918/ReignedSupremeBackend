@@ -1,0 +1,52 @@
+services:
+  # ── Database ────────────────────────────────────────────────
+  mongo:
+    image: mongo:7                        # MongoDB database server
+    container_name: reignedsupreme-mongo
+    restart: unless-stopped
+    command: mongod --wiredTigerCacheSizeGB 0.25
+    volumes:
+      - mongo_data:/data/db               # data persists across restarts
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  # ── Backend ─────────────────────────────────────────────────
+  backend:
+    build: ./ReignedSupremeBackend        # Node.js / Express API
+    container_name: reignedsupreme-backend
+    restart: unless-stopped
+    ports:
+      - "3000:3000"                       # http://localhost:3000
+    env_file:
+      - ./ReignedSupremeBackend/.env      # loads JWT_SECRET, PORT, etc.
+    environment:
+      - MONGODB_URI=mongodb://mongo:27017/GoalTracker   # overrides .env for Docker networking
+      - NODE_OPTIONS=--max-old-space-size=192
+    depends_on:
+      - mongo
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  # ── Frontend ─────────────────────────────────────────────────
+  # Dockerfile inside ReignedSupremeFrontend uses a 2-stage build:
+  #   Stage 1 (node:20-alpine)  — compiles React/TypeScript → dist/
+  #   Stage 2 (nginx:alpine)    — serves dist/ as static files (~5 MB RAM)
+  frontend:
+    build: ./ReignedSupremeFrontend
+    container_name: reignedsupreme-frontend
+    restart: unless-stopped
+    ports:
+      - "5157:80"                         # nginx listens on 80 inside → exposed as 5157 on your Mac
+    depends_on:
+      - backend
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+
+volumes:
+  mongo_data:
